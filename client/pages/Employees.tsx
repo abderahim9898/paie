@@ -1,8 +1,16 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Layout from "@/components/Layout";
 import { Button } from "@/components/ui/button";
-import { Plus, Edit2, Trash2, Search } from "lucide-react";
+import { Plus, Edit2, Trash2, Search, Upload } from "lucide-react";
 import { Employee } from "@shared/api";
+import EmployeeUploadModal from "@/components/EmployeeUploadModal";
+import {
+  getEmployeesFromFirebase,
+  addEmployeeToFirebase,
+  updateEmployeeInFirebase,
+  deleteEmployeeFromFirebase,
+} from "@/lib/firebaseEmployees";
+import { toast } from "sonner";
 
 // Mock employee data
 const MOCK_EMPLOYEES: Employee[] = [
@@ -46,7 +54,27 @@ export default function EmployeesPage() {
   const [employees, setEmployees] = useState<Employee[]>(MOCK_EMPLOYEES);
   const [searchQuery, setSearchQuery] = useState("");
   const [showModal, setShowModal] = useState(false);
+  const [showUploadModal, setShowUploadModal] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    loadEmployees();
+  }, []);
+
+  const loadEmployees = async () => {
+    try {
+      setIsLoading(true);
+      const firebaseEmployees = await getEmployeesFromFirebase();
+      if (firebaseEmployees.length > 0) {
+        setEmployees(firebaseEmployees);
+      }
+    } catch (error: any) {
+      console.log("Using mock data (Firebase may not be configured)");
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   const filteredEmployees = employees.filter(
     (emp) =>
@@ -60,9 +88,15 @@ export default function EmployeesPage() {
     setShowModal(true);
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (confirm("Are you sure you want to delete this employee?")) {
-      setEmployees(employees.filter((emp) => emp.id !== id));
+      try {
+        await deleteEmployeeFromFirebase(id);
+        setEmployees(employees.filter((emp) => emp.id !== id));
+        toast.success("Employee deleted successfully");
+      } catch (error: any) {
+        toast.error(error.message || "Failed to delete employee");
+      }
     }
   };
 
@@ -71,25 +105,40 @@ export default function EmployeesPage() {
     setShowModal(true);
   };
 
-  const handleSave = (formData: any) => {
-    if (editingEmployee) {
-      setEmployees(
-        employees.map((emp) =>
-          emp.id === editingEmployee.id
-            ? { ...emp, ...formData, updatedAt: new Date().toISOString() }
-            : emp
-        )
-      );
-    } else {
-      const newEmployee: Employee = {
-        id: Date.now().toString(),
-        ...formData,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      setEmployees([...employees, newEmployee]);
+  const handleUploadSuccess = (count: number) => {
+    setShowUploadModal(false);
+    loadEmployees();
+    toast.success(`${count} employee(s) uploaded successfully!`);
+  };
+
+  const handleSave = async (formData: any) => {
+    try {
+      if (editingEmployee) {
+        await updateEmployeeInFirebase(editingEmployee.id, {
+          ...editingEmployee,
+          ...formData,
+        });
+        setEmployees(
+          employees.map((emp) =>
+            emp.id === editingEmployee.id
+              ? { ...emp, ...formData, updatedAt: new Date().toISOString() }
+              : emp
+          )
+        );
+        toast.success("Employee updated successfully");
+      } else {
+        const newEmployee = await addEmployeeToFirebase({
+          ...formData,
+          benefits: formData.benefits || [],
+          deductions: formData.deductions || [],
+        });
+        setEmployees([...employees, newEmployee]);
+        toast.success("Employee added successfully");
+      }
+      setShowModal(false);
+    } catch (error: any) {
+      toast.error(error.message || "Failed to save employee");
     }
-    setShowModal(false);
   };
 
   return (
@@ -101,10 +150,20 @@ export default function EmployeesPage() {
             <h1 className="text-3xl font-bold text-gray-900">Employees</h1>
             <p className="text-gray-600 mt-1">Manage your employee records</p>
           </div>
-          <Button onClick={handleAddNew} className="w-full sm:w-auto">
-            <Plus className="w-4 h-4 mr-2" />
-            Add Employee
-          </Button>
+          <div className="flex gap-2 w-full sm:w-auto flex-col sm:flex-row">
+            <Button
+              onClick={() => setShowUploadModal(true)}
+              variant="outline"
+              className="w-full sm:w-auto"
+            >
+              <Upload className="w-4 h-4 mr-2" />
+              Upload File
+            </Button>
+            <Button onClick={handleAddNew} className="w-full sm:w-auto">
+              <Plus className="w-4 h-4 mr-2" />
+              Add Employee
+            </Button>
+          </div>
         </div>
 
         {/* Search and Filter */}
@@ -218,6 +277,14 @@ export default function EmployeesPage() {
             onClose={() => setShowModal(false)}
           />
         )}
+
+        {/* Upload Modal */}
+        {showUploadModal && (
+          <EmployeeUploadModal
+            onClose={() => setShowUploadModal(false)}
+            onSuccess={handleUploadSuccess}
+          />
+        )}
       </div>
     </Layout>
   );
@@ -229,7 +296,7 @@ function EmployeeModal({
   onClose,
 }: {
   employee: Employee | null;
-  onSave: (data: any) => void;
+  onSave: (data: any) => Promise<void>;
   onClose: () => void;
 }) {
   const [formData, setFormData] = useState(
@@ -248,10 +315,16 @@ function EmployeeModal({
       status: "active",
     }
   );
+  const [isLoading, setIsLoading] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onSave(formData);
+    setIsLoading(true);
+    try {
+      await onSave(formData);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -391,11 +464,17 @@ function EmployeeModal({
           </div>
 
           <div className="flex gap-4 justify-end pt-4 border-t border-gray-200">
-            <Button variant="outline" onClick={onClose}>
+            <Button variant="outline" onClick={onClose} disabled={isLoading}>
               Cancel
             </Button>
-            <Button type="submit">
-              {employee ? "Update Employee" : "Add Employee"}
+            <Button type="submit" disabled={isLoading}>
+              {isLoading
+                ? employee
+                  ? "Updating..."
+                  : "Adding..."
+                : employee
+                ? "Update Employee"
+                : "Add Employee"}
             </Button>
           </div>
         </form>

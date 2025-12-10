@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { BarChart3, Mail, Lock } from "lucide-react";
 import { auth } from "@/lib/firebase";
@@ -129,6 +129,19 @@ export default function Index() {
             </p>
             <p className="text-xs text-blue-700 mt-2 italic">
               Note: Create these credentials in Firebase Authentication first
+            </p>
+          </div>
+
+          {/* Sign Up Link */}
+          <div className="text-center">
+            <p className="text-gray-600 text-sm">
+              Don't have an account?{" "}
+              <Link
+                to="/register"
+                className="text-primary hover:underline font-medium"
+              >
+                Sign up
+              </Link>
             </p>
           </div>
         </div>
